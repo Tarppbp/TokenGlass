@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>TokenGlass</title>
+  <style>{{style.css}}</style>
+</head>
+<body>
+  <div class="wall" aria-hidden="true"></div>
+  <header id="bar">
+    <div class="brand pywebview-drag-region">{{logo.svg}}TokenGlass</div>
+    <nav class="switch" aria-label="页面">
+      <button data-page="home" class="active"><i data-icon="grid"></i>概览</button>
+      <button data-page="projects"><i data-icon="folder"></i>项目</button>
+      <button data-page="models"><i data-icon="layers"></i>模型</button>
+    </nav>
+    <div class="tools">
+      <button id="sync" title="立即刷新 (Ctrl+R)"><i data-icon="sync"></i></button>
+      <button id="theme" title="切换深色模式"><i data-icon="moon"></i></button>
+      <button id="mini" title="置顶小窗 (Ctrl+M)"><i data-icon="mini"></i></button>
+      <span class="divider"></span>
+      <button data-window="minimize" title="最小化"><i data-icon="minus"></i></button>
+      <button data-window="maximize" title="最大化或还原"><i data-icon="maximize"></i></button>
+      <button data-window="close" title="关闭"><i data-icon="close"></i></button>
+    </div>
+  </header>
+  <main>
+    <section class="toolbar">
+      <div class="intro">
+        <h1 id="pageTitle">用量概览</h1>
+        <button id="live" title="查看最新用量记录和数据来源"><b class="pulse"></b><span id="liveText">读取中</span><span id="checked"></span></button>
+      </div>
+      <div class="switch" id="period" aria-label="统计时段">
+        <button data-period="today">今天</button>
+        <button data-period="12h">12 小时</button>
+        <button data-period="24h" class="active">24 小时</button>
+        <button data-period="7d">7 天</button>
+        <button data-period="30d">30 天</button>
+        <button data-period="all" title="本机保留的全部记录">累计</button>
+        <button id="dates" aria-haspopup="dialog"><i data-icon="calendar"></i><span>按日期</span></button>
+      </div>
+    </section>
+    <div id="loading" class="card">
+      <div class="spinner"></div><h2 id="loadingTitle">正在读取 Codex 日志</h2>
+      <div id="loadingInfo">首次启动时会建立本地用量索引</div>
+      <progress id="progress"></progress>
+      <button id="retry" class="accent" hidden>重新读取</button>
+    </div>
+    <section id="home" hidden>
+      <article class="card chart-card">
+        <div class="card-heading">
+          <div class="metric-picker">
+            <button id="metric" aria-haspopup="true" aria-expanded="false"><i data-icon="activity"></i><span>Token 总量</span><i data-icon="down"></i></button>
+            <div id="options" class="popup" hidden></div>
+          </div>
+          <span id="interval"></span>
+        </div>
+        <div class="number-line">
+          <button class="total" id="total" title="复制精确数值"></button>
+          <span id="change"></span>
+        </div>
+        <div id="chart" class="plot" tabindex="0" aria-label="用量趋势，用左右方向键查看各时段"></div>
+        <div id="composition"></div>
+      </article>
+      <article class="card quota-card">
+        <div class="card-heading"><h2><i data-icon="gauge"></i>Codex 周额度</h2>
+          <button class="quiet" id="quotaInfo" title="额度来源和更新时间"><span id="snapshotTime"></span><i data-icon="info"></i></button>
+        </div>
+        <div id="quota"></div>
+      </article>
+      <article class="card rank-card">
+        <div class="card-heading">
+          <h2><i data-icon="folder"></i>项目排名</h2>
+          <button class="link" data-goto="projects">全部项目<i data-icon="next"></i></button>
+        </div>
+        <div id="leaders"></div>
+      </article>
+      <article class="card models-card">
+        <div class="card-heading">
+          <h2><i data-icon="layers"></i>模型分布</h2>
+          <button class="link" data-goto="models">详情<i data-icon="next"></i></button>
+        </div>
+        <div id="distribution"></div>
+      </article>
+    </section>
+    <section class="card" id="listing" hidden>
+      <div class="list-tools">
+        <label class="search"><i data-icon="search"></i><input type="search" id="search" maxlength="100" autocomplete="off"></label>
+        <div id="summary"></div>
+      </div>
+      <div id="tableWrap">
+        <div id="columns" class="table-row"></div>
+        <div id="rows"></div>
+      </div>
+    </section>
+  </main>
+  <div id="tiny" class="pywebview-drag-region">
+    <div class="tiny-head"><b class="pulse"></b><strong>TokenGlass</strong>
+      <span id="tinyPeriod"></span><button id="expand" title="返回主窗口 (Ctrl+M)"><i data-icon="expand"></i></button>
+      <button data-window="close" title="关闭"><i data-icon="close"></i></button>
+    </div>
+    <div id="tinyValue">—</div>
+    <div id="tinyChart"></div>
+    <div class="tiny-foot"><span id="tinyMinute"></span><span id="tinyQuota"></span></div>
+  </div>
+  <dialog id="drawer">
+    <div class="drawer-top"><button id="back"><i data-icon="back"></i>返回</button><span id="drawerType"></span>
+      <button id="dismiss" title="关闭 (Esc)"><i data-icon="close"></i></button></div>
+    <div id="detail"></div>
+  </dialog>
+  <dialog id="picker" aria-label="按日期统计">
+    <form id="calendarForm">
+      <div class="card-heading"><h2>按日期统计</h2><button type="button" id="cancelDate" aria-label="关闭"><i data-icon="close"></i></button></div>
+      <div class="switch" id="units">
+        <button type="button" value="day">日</button><button type="button" value="week">周</button>
+        <button type="button" value="month">月</button><button type="button" value="quarter">季度</button>
+      </div>
+      <div id="parts">
+        <select id="yearPick" aria-label="年份"></select><select id="monthPick" aria-label="月份"></select>
+        <select id="dayPick" aria-label="日期"></select><select id="quarterPick" aria-label="季度"></select>
+      </div>
+      <div id="datesPreview"></div>
+      <div class="card-heading"><button type="button" id="resetDate">回到今天</button><button class="accent">查看统计</button></div>
+    </form>
+  </dialog>
+  <div id="tooltip" hidden></div>
+  <div id="toast" role="status" hidden></div>
+  <script>{{dashboard.js}}</script>
+</body>
+</html>
