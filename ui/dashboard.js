@@ -169,6 +169,7 @@ function updateCadence(){
   if(seconds===cadence)return;
   cadence=seconds;
   api.cadence?.(seconds);
+  refreshMotion();
   $('live').title='约每 '+seconds+' 秒检查一次 · 查看本机用量记录';
   clearInterval(pollTimer);
   pollTimer=setInterval(poll,seconds===1?500:seconds*1000);
@@ -347,6 +348,128 @@ function chartPath(points,curved){
   }
   return path;
 }
+// The log still supplies whole-second samples. The display clock is independent
+// of both the file scan and the WebView poll. Only one visible plot can run.
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+let motion=null;
+function stopMotion(){
+  if(motion)cancelAnimationFrame(motion.frame);
+  motion=null;
+}
+function motionAllowed(){
+  return cadence===1 && isMonitor() && settings.smooth && !document.hidden &&
+    !settings.reduce && !reducedMotion.matches;
+}
+function refreshMotion(){
+  if(!motionAllowed())stopMotion();
+  if(current && isMonitor() && !document.hidden)render(false);
+}
+reducedMotion.addEventListener('change',refreshMotion);
+
+// Integrate a critically damped spring analytically. Carry position AND velocity
+// across updates, including late arrivals and changes in the vertical scale.
+function approach(sample,seconds){
+  const k=9;
+  const delta=sample.y-sample.goal;
+  const tangent=sample.velocity+k*delta;
+  const decay=Math.exp(-k*seconds);
+  const next=(delta+tangent*seconds)*decay;
+  if(Math.abs(next)<.012 || next*delta<=0){
+    sample.y=sample.goal;
+    sample.velocity=0;
+  }else{
+    sample.y=sample.goal+next;
+    sample.velocity=(sample.velocity-k*tangent*seconds)*decay;
+  }
+}
+function paintMotion(state){
+  if(state!==motion)return;
+  const {series,dx,left,right,bottom,points}=state;
+  const clock=Date.now()/1000;
+  if(Math.floor(clock)!==state.end){
+    // Advance the time window exactly on the second, even between two polls.
+    render(false);
+    return;
+  }
+  const tick=performance.now();
+  const dt=Math.min(.05,Math.max(0,(tick-state.tick)/1000));
+  state.tick=tick;
+  const shift=(clock-state.end)*dx;
+  let changed=state.dirty, moving=false;
+  for(const s of series){
+    if(s.y!==s.goal){
+      approach(s,dt);
+      changed=true;
+      moving||=s.y!==s.goal;
+    }
+  }
+  if(changed){
+    // Keep the preceding second just outside the clipping edge. Extend the
+    // most recent value to the fixed right-hand dot until a new record arrives.
+    const path=series.map((s,i)=>[left+i*dx,s.y]);
+    const y=series.at(-1).y;
+    path.push([right+dx,y]);
+    const line=chartPath(path,true);
+    state.stroke.setAttribute('d',line);
+    state.area.setAttribute('d',line+'L'+(right+dx)+' '+bottom+'H'+left+'Z');
+    state.dot.setAttribute('cy',y);
+    state.dirty=false;
+  }
+  state.trace.setAttribute('transform','translate('+(-shift)+' 0)');
+  for(let i=0;i<points.length;i++){
+    points[i][0]=left+(i+1)*dx-shift;
+    points[i][1]=series[i+1].y;
+  }
+  if(plotFocus!==null && state.marker)state.marker(plotFocus);
+  if(!state.peak && !moving && series[0].y===bottom){
+    state.idle=true;
+    state.trace.style.visibility='hidden';
+    state.dot.style.visibility='hidden';
+    state.empty?.removeAttribute('visibility');
+    return;
+  }
+  state.frame=requestAnimationFrame(()=>paintMotion(state));
+}
+function moveTrace(el,points,peak,left,right,bottom,small,dy){
+  const prev=motion;
+  const count=points.length;
+  const dx=(right-left)/count;
+  const elapsed=prev?rangeEnd-prev.end:Infinity;
+  const reuse=prev && prev.el===el && prev.dx===dx && prev.bottom===bottom &&
+    prev.points.length===count && elapsed>=0 && elapsed<=1;
+  // Hold the inspected timestamp while it travels with the curve.
+  if(reuse && !small && plotFocus!==null && elapsed){
+    if(plotFocus<elapsed)hideTip();
+    else plotFocus-=elapsed;
+  }
+  stopMotion();
+  // Match by absolute sample second, not the index in a sliding array.
+  const series=Array.from({length:count+1},(_,i)=>{
+    const goal=points[Math.max(0,i-1)][1];
+    const old=reuse && prev.series[i+elapsed];
+    if(old){
+      if(i)old.goal=goal;
+      return old;
+    }
+    const y=reuse?prev.series.at(-1).y:goal;
+    return {y,goal,velocity:0};
+  });
+  const trace=el.querySelector('.trace');
+  const state=motion={el,points,series,dx,left,right,bottom,peak,dy,end:rangeEnd,
+    tick:reuse&&!prev.idle?prev.tick:performance.now(),dirty:true,trace,
+    area:trace.firstElementChild,stroke:trace.lastElementChild,
+    dot:el.querySelector('.tipDot'),empty:el.querySelector('.noActivity')};
+  if(peak){
+    trace.style.visibility='';
+    state.dot.style.visibility='';
+    state.empty?.setAttribute('visibility','hidden');
+  }
+  if(reuse && !small && prev.dy!==dy){
+    el.querySelector('.scaleLabels')?.animate([{opacity:.2},{opacity:1}],{duration:360});
+  }
+  paintMotion(state);
+}
+
 function trend(el,rows,key,small=false){
   const w=el.clientWidth,h=el.clientHeight;
   if(!w||!h)return;
@@ -357,11 +480,13 @@ function trend(el,rows,key,small=false){
   const scale=(peak||levels)/levels;
   const power=10**Math.floor(Math.log10(scale));
   const dy=Math.max(1,Math.ceil(scale/power*2)/2*power);
-  const left=small?2:Math.max(46,fmt(dy*levels).length*7+14),right=w-(small?3:12),top=small?4:12,bottom=h-(small?4:28);
+  const fluid=motionAllowed();
+  const left=small?2:realtime?64:Math.max(46,fmt(dy*levels).length*7+14),right=w-(small?3:12),top=small?4:12,bottom=h-(small?4:28);
   const points=bins.map((b,i)=>[left+(right-left)*i/Math.max(1,bins.length-1),bottom-(bottom-top)*(b.plot??b.value)/(dy*levels)]);
   const color='var(--signal)',id=el.id;
   let svg='<defs><linearGradient id="'+id+'Fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="'+color+'" stop-opacity=".24"/><stop offset="1" stop-color="'+color+'" stop-opacity=".018"/></linearGradient></defs>';
   if(!small){
+    let labelsSvg='';
     const ticks=realtime?4:w<525?4:6;
     const grid=(d,minor)=>'<path d="'+d+'" stroke="var(--line)" stroke-width="1" opacity="'+(minor?.34:1)+'"/>';
     for(let i=0;i<=levels*4;i++){
@@ -369,9 +494,10 @@ function trend(el,rows,key,small=false){
       if(realtime||i%4===0)svg+=grid('M'+left+' '+y+'H'+right,i%4);
       if(i%4===0){
         const n=i/4*dy;
-        svg+='<text x="'+(left-10)+'" y="'+(y+4)+'" text-anchor="end">'+(n>=100000?compact(n):fmt(n))+'</text>';
+        labelsSvg+='<text x="'+(left-10)+'" y="'+(y+4)+'" text-anchor="end">'+(n>=100000?compact(n):fmt(n))+'</text>';
       }
     }
+    svg+='<g class="scaleLabels">'+labelsSvg+'</g>';
     for(let i=0;i<=ticks*5;i++){
       const x=left+(right-left)*i/(ticks*5);
       if(realtime||i%5===0)svg+=grid('M'+x+' '+top+'V'+bottom,i%5);
@@ -385,7 +511,12 @@ function trend(el,rows,key,small=false){
       svg+='<text x="'+x+'" y="'+(h-5)+'" text-anchor="'+(i===0?'start':i===ticks*5?'end':'middle')+'">'+label+'</text>';
     }
   }
-  if(peak){
+  if(fluid){
+    svg+='<defs><clipPath id="'+id+'Clip"><rect x="'+left+'" y="0" width="'+(right-left)+'" height="'+h+'"/></clipPath></defs>'+
+      '<g clip-path="url(#'+id+'Clip)"><g class="trace"><path fill="url(#'+id+'Fill)"/><path stroke="'+color+'" stroke-width="'+(small?1.7:2.2)+'" fill="none" stroke-linejoin="round"/></g></g>'+
+      '<circle class="tipDot" cx="'+right+'" r="'+(small?2.5:4.7)+'" fill="'+color+'" stroke="var(--canvas)" stroke-width="1.3"/>';
+    if(!small)svg+='<text class="noActivity" visibility="hidden" x="'+((right+left)/2)+'" y="'+(h/2)+'" text-anchor="middle" stroke="var(--canvas)" stroke-width="7" paint-order="stroke">这段时间暂无用量</text>';
+  }else if(peak){
     svg+='<defs><clipPath id="'+id+'Clip"><rect x="'+(left-5)+'" y="0" width="'+(right-left+10)+'" height="'+h+'"/></clipPath></defs><g clip-path="url(#'+id+'Clip)"><g class="trace">';
     const line=chartPath(points,!realtime||filtered);
     svg+='<path d="'+line+'L'+right+' '+bottom+'H'+left+'Z" fill="url(#'+id+'Fill)"/>'+
@@ -395,32 +526,49 @@ function trend(el,rows,key,small=false){
   }else if(!small){
     svg+='<text x="'+((right+left)/2)+'" y="'+(h/2)+'" text-anchor="middle" stroke="var(--canvas)" stroke-width="7" paint-order="stroke">这段时间暂无用量</text>';
   }
-  el.innerHTML='<svg aria-hidden="true" viewBox="0 0 '+w+' '+h+'">'+svg+'<g class="marker"></g></svg>';
-  if(filtered && peak && cadence===1 && plotFocus===null && !settings.reduce &&
-      !matchMedia('(prefers-reduced-motion: reduce)').matches && el.lastEnd===rangeEnd-1 &&
-      el.lastStep===dy && el.lastWindow===liveSeconds){
-    const offset=(right-left)/(bins.length-1);
-    el.querySelector('.trace').animate([{transform:'translateX('+offset+'px)'},{transform:'translateX(0px)'}],
-      {duration:350,easing:'ease-out'});
+  const markup='<svg aria-hidden="true" viewBox="0 0 '+w+' '+h+'">'+svg+'<g class="marker"></g></svg>';
+  if(!fluid || el.motionMarkup!==markup){
+    el.innerHTML=markup;
+    el.motionMarkup=fluid?markup:null;
   }
-  el.lastEnd=rangeEnd;el.lastStep=dy;el.lastWindow=liveSeconds;
+  if(fluid){
+    moveTrace(el,points,peak,left,right,bottom,small,dy);
+    if(!small)motion.marker=marker;
+  }
   if(small)return;
+  function marker(index){
+    const [x,y]=points[index];
+    const group=el.querySelector('.marker');
+    if(!group.firstChild)group.innerHTML='<path stroke="var(--dim)" stroke-dasharray="3 4"/><circle r="5" stroke="var(--canvas)" stroke-width="2" fill="var(--accent)"/>';
+    group.firstChild.setAttribute('d','M'+x+' '+top+'V'+bottom);
+    group.lastChild.setAttribute('cx',x);
+    group.lastChild.setAttribute('cy',y);
+    if(fluid){
+      const tip=$('tooltip');
+      if(tip.anchor)tip.style.transform='translate('+(x-tip.anchor.x)+'px,'+
+        (Math.max(8,tip.anchor.base+y)-tip.anchor.top)+'px)';
+    }
+  }
   function cursor(index){
-    el.querySelector('.trace')?.getAnimations().forEach(a=>a.finish());
     const j=Math.max(0,Math.min(index,bins.length-1));
     plotFocus=j;
     const [x,y]=points[j],b=bins[j],box=el.getBoundingClientRect();
-    el.querySelector('.marker').innerHTML='<path d="M'+x+' '+top+'V'+bottom+'" stroke="var(--dim)" stroke-dasharray="3 4"/><circle cx="'+x+'" cy="'+y+'" r="5" stroke="var(--canvas)" stroke-width="2" fill="'+color+'"/>';
+    marker(j);
     const tip=$('tooltip');
     tip.hidden=false;
+    tip.style.transform='';
+    tip.anchor=null;
     const endFormat=timeText(b.start,'date')===timeText(b.end,'date')?'time':'full';
     tip.innerHTML=(realtime?timeText(b.start,'sec'):timeText(b.start,'full')+' – '+timeText(b.end,endFormat))+
       '<b>'+fmt(b.value)+'</b>'+(realtime?'该秒新增 Token':metrics[key])+(filtered?'<div>平滑值 '+fmt(Math.round(b.plot))+' / 秒</div>':'');
     el.setAttribute('aria-description',tip.innerText);
     tip.style.left=Math.max(6,Math.min(window.innerWidth-tip.offsetWidth-6,box.x+x+(x>w*.62?-tip.offsetWidth-14:14)))+'px';
-    tip.style.top=Math.max(8,box.y+y-tip.offsetHeight-8)+'px';
+    const base=box.y-tip.offsetHeight-8;
+    const tipTop=Math.max(8,base+y);
+    tip.style.top=tipTop+'px';
+    tip.anchor={x,base,top:tipTop};
   }
-  el.onpointermove=e=>cursor(Math.round((e.clientX-el.getBoundingClientRect().left-left)/(right-left)*(bins.length-1)));
+  el.onpointermove=e=>cursor(Math.round((e.clientX-el.getBoundingClientRect().left-points[0][0])/(points[1]?.[0]-points[0][0]||1)));
   el.onpointerleave=el.onblur=hideTip;
   el.onkeydown=e=>{
     if(e.key==='Escape')hideTip();
@@ -435,6 +583,7 @@ function trend(el,rows,key,small=false){
 }
 function hideTip(){
   $('tooltip').hidden=true;
+  $('tooltip').anchor=null;
   plotFocus=null;
   $('stream').querySelector('.marker')?.replaceChildren();
   $('chart').querySelector('.marker')?.replaceChildren();
@@ -648,6 +797,7 @@ function render(reload=true){
   const history=pageState.page==='history';
   const from=history?range('all',stamp):isMonitor()?stamp-liveSeconds+1:range(pageState.period,stamp);
   rangeEnd=!history&&!isMonitor()&&pageState.period==='custom'?Math.min(chosen.end,stamp):stamp;
+  if(!motionAllowed() || (motion && (motion.el===$('tinyChart'))!==pageState.mini))stopMotion();
   if(reload || !current || current.rows[0]?.[0]<from || from<rangeStart ||
       (data.events.at(-1)?.[0]>now && data.events.at(-1)?.[0]<=stamp)){
     current=summarize(getRange(from,rangeEnd));

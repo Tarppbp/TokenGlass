@@ -20,6 +20,20 @@ TITLE = "TokenGlass"
 user32 = ctypes.windll.user32
 
 
+def enable_taskbar_minimize(hwnd):
+    # WinForms drops these styles for a borderless form. Explorer checks them
+    # when toggling the active taskbar button. Leave WS_CAPTION untouched.
+    GWL_STYLE = -16
+    WS_SYSMENU, WS_MINIMIZEBOX = 0x00080000, 0x00020000
+    handle = wintypes.HWND(hwnd)
+    style = user32.GetWindowLongW(handle, GWL_STYLE)
+    updated = style | WS_SYSMENU | WS_MINIMIZEBOX
+    if style != updated:
+        user32.SetWindowLongW(handle, GWL_STYLE, updated)
+        # SWP_FRAMECHANGED without moving, resizing, reordering or activating.
+        user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0020 | 0x0017)
+
+
 def document():
     ui = ROOT / "ui"
     text = (ui / "index.html").read_text("utf-8")
@@ -155,6 +169,7 @@ class Bridge:
                     form.MinimumSize = Size(min(width, int(820 * scale)), min(height, int(600 * scale)))
                     form.Bounds = Rectangle(work.Left + (work.Width - width) // 2,
                                             work.Top + (work.Height - height) // 2, width, height)
+                    enable_taskbar_minimize(hwnd)
                     radius = ctypes.c_int(2)
                     ctypes.windll.dwmapi.DwmSetWindowAttribute(
                         wintypes.HWND(hwnd), 33, ctypes.byref(radius), 4)
