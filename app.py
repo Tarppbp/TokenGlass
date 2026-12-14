@@ -53,7 +53,7 @@ class Monitor:
         self.stop = threading.Event()
         self.wake = threading.Event()
         self.interval = 3
-        self.status = {"checked": 0, "error": "", "progress": [0, 0]}
+        self.status = {"checked": 0, "attempt": 0, "error": "", "progress": [0, 0]}
         self.feed = (0, None, None)
 
     def progress(self, done, total):
@@ -62,7 +62,7 @@ class Monitor:
     def publish(self, snapshot):
         version, previous, _ = self.feed
         if previous == snapshot:
-            self.status = dict(self.status, checked=time.time(), error="")
+            self.status = dict(self.status, checked=time.time(), attempt=time.time(), error="")
             return
         # Most refreshes add only a few rows. A rotated log or a late event
         # invalidates the prefix and the renderer receives a new snapshot.
@@ -72,7 +72,7 @@ class Monitor:
             if snapshot["events"][:size] == previous["events"]:
                 delta = pack(dict(snapshot, events=snapshot["events"][size:]))
         self.feed = (version + 1, snapshot, delta)
-        self.status = dict(self.status, checked=time.time(), error="")
+        self.status = dict(self.status, checked=time.time(), attempt=time.time(), error="")
 
     def run(self):
         engine = None
@@ -85,9 +85,24 @@ class Monitor:
                 engine.scan(progress=self.progress)
                 self.publish(engine.snapshot())
             except Exception as exc:
-                self.status = dict(self.status, error=type(exc).__name__)
+                self.status = dict(self.status, attempt=time.time(), error=type(exc).__name__)
                 engine = None
             self.wake.wait(max(0.2, self.interval - (time.monotonic() - started)))
+
+
+def fit_bounds(rect, work, minimum, snap=0):
+    """Constrain physical screen coordinates, including negative monitor origins."""
+    x, y, width, height = rect
+    left, top, right, bottom = work
+    width = min(max(width, minimum[0]), right - left)
+    height = min(max(height, minimum[1]), bottom - top)
+    x = left if x <= left + snap else min(x, right - width)
+    y = top if y <= top + snap else min(y, bottom - height)
+    if right - x - width <= snap:
+        x = right - width
+    if bottom - y - height <= snap:
+        y = bottom - height
+    return [x, y, width, height]
 
 
 class Bridge:
@@ -97,6 +112,21 @@ class Bridge:
         self._saved = None
         self._settings = DATA / "preferences.json"
         self._pref_lock = threading.Lock()
+        self._geometry = DATA / "window.json"
+        self._positions = {}
+        self._timer = None
+        try:
+            saved = json.loads(self._geometry.read_text("utf-8"))
+            if isinstance(saved, dict):
+                for key in ("main", "mini"):
+                    rect = saved.get(key)
+                    if (isinstance(rect, list) and len(rect) == 4
+                            and all(type(n) is int and abs(n) < 100000 for n in rect)
+                            and min(rect[2:]) > 0):
+                        self._positions[key] = rect
+                self._positions["maximized"] = saved.get("maximized") is True
+        except (OSError, ValueError):
+            pass
 
     def preferences(self):
         try:
@@ -145,16 +175,89 @@ class Bridge:
         if isinstance(value, int) and value >= 0:
             self._window.native.Invoke(Action(lambda: Clipboard.SetText(str(value))))
 
+    def _place(self, rect, mini=False):
+        from System.Drawing import Rectangle, Size
+        from System.Windows.Forms import Screen
+        form = self._window.native
+        area = Screen.FromRectangle(Rectangle(*rect)).WorkingArea
+        scale = (user32.GetDpiForWindow(form.Handle.ToInt64()) or 96) / 96
+        minimum = (min(area.Width, round(820 * scale)), min(area.Height, round(600 * scale)))
+        if mini:
+            minimum = (1, 1)
+            rect = [*rect[:2], round(348 * scale), round(176 * scale)]
+        result = fit_bounds(rect, (area.Left, area.Top, area.Right, area.Bottom),
+                            minimum, round(14 * scale) if mini else 0)
+        if form.MinimumSize != Size(*minimum):
+            form.MinimumSize = Size(*minimum)
+        bounds = Rectangle(*result)
+        if form.Bounds != bounds:
+            form.Bounds = bounds
+        return result
+
+    def _save_position(self, *_):
+        from System.Windows.Forms import FormWindowState
+        form = self._window.native
+        if form.IsDisposed or form.WindowState == FormWindowState.Minimized:
+            return
+        if user32.GetAsyncKeyState(1) & 0x8000:
+            return
+        mini = self._saved is not None
+        updated = self._positions.copy()
+        maximized = form.WindowState == FormWindowState.Maximized
+        if not mini:
+            updated["maximized"] = maximized
+        if not maximized:
+            r = form.Bounds
+            updated["mini" if mini else "main"] = self._place([r.X, r.Y, r.Width, r.Height], mini)
+        if updated == self._positions:
+            return
+        try:
+            temp = self._geometry.with_suffix(".tmp")
+            temp.write_text(json.dumps(updated), "utf-8")
+            temp.replace(self._geometry)
+            self._positions = updated
+        except OSError:
+            pass
+
+    def _queue_save(self, *_):
+        self._timer.Stop()
+        self._timer.Start()
+
+    def _save_when_idle(self, *_):
+        if not user32.GetAsyncKeyState(1) & 0x8000:
+            self._timer.Stop()
+            self._save_position()
+
+    def _display_changed(self, *_):
+        from System import Action
+        form = self._window.native
+        if not form.IsDisposed and form.IsHandleCreated:
+            form.BeginInvoke(Action(self._update_screen))
+
+    def _update_screen(self):
+        from System.Windows.Forms import FormWindowState, Screen
+        form = self._window.native
+        if form.WindowState == FormWindowState.Maximized:
+            form.MaximizedBounds = Screen.FromControl(form).WorkingArea
+        self._queue_save()
+
+    def _closing(self, *_):
+        from Microsoft.Win32 import SystemEvents
+        SystemEvents.DisplaySettingsChanged -= self._display_changed
+        self._timer.Stop()
+        self._save_position()
+
     def action(self, command):
         window = self._window
-        if command == "close":
+        if command == "repository":
+            os.startfile("https://github.com/Tarppbp/TokenGlass")
+        elif command == "close":
             window.destroy()
         elif command == "minimize":
             window.minimize()
         else:
             from System import Action
-            from System.Drawing import Size, Rectangle
-            from System.Windows.Forms import Screen, FormWindowState
+            from System.Windows.Forms import Screen, FormWindowState, Timer
             form = window.native
 
             def apply():
@@ -166,9 +269,22 @@ class Bridge:
                     # WinForms may choose a cascaded position on high-DPI displays.
                     width = min(int(1240 * scale), work.Width - int(44 * scale))
                     height = min(int(850 * scale), work.Height - int(38 * scale))
-                    form.MinimumSize = Size(min(width, int(820 * scale)), min(height, int(600 * scale)))
-                    form.Bounds = Rectangle(work.Left + (work.Width - width) // 2,
-                                            work.Top + (work.Height - height) // 2, width, height)
+                    default = [work.Left + (work.Width - width) // 2,
+                               work.Top + (work.Height - height) // 2, width, height]
+                    self._place(self._positions.get("main", default))
+                    if self._positions.get("maximized"):
+                        form.MaximizedBounds = Screen.FromControl(form).WorkingArea
+                        form.WindowState = FormWindowState.Maximized
+                    if self._timer is None:
+                        self._timer = Timer()
+                        self._timer.Interval = 300
+                        self._timer.Tick += self._save_when_idle
+                        form.LocationChanged += self._queue_save
+                        form.SizeChanged += self._queue_save
+                        from Microsoft.Win32 import SystemEvents
+                        SystemEvents.DisplaySettingsChanged += self._display_changed
+                        form.FormClosing += self._closing
+                        self._queue_save()
                     enable_taskbar_minimize(hwnd)
                     radius = ctypes.c_int(2)
                     ctypes.windll.dwmapi.DwmSetWindowAttribute(
@@ -177,25 +293,28 @@ class Bridge:
                     form.webview.CoreWebView2.Settings.IsZoomControlEnabled = False
                     form.webview.CoreWebView2.Settings.IsPinchZoomEnabled = False
                 elif command == "maximize" and not self._saved:
+                    self._save_position()
                     form.MaximizedBounds = work
                     form.WindowState = FormWindowState.Normal if maximized else FormWindowState.Maximized
                 elif command == "mini" and not self._saved:
+                    self._save_position()
                     if maximized:
                         form.WindowState = FormWindowState.Normal
-                    self._saved = (form.Bounds, form.MinimumSize, maximized)
-                    form.MinimumSize = Size(1, 1)
-                    width, height = int(348 * scale), int(176 * scale)
-                    form.Bounds = Rectangle(work.Right - width - int(20 * scale),
-                                            work.Top + int(26 * scale), width, height)
+                    r = form.Bounds
+                    self._saved = ([r.X, r.Y, r.Width, r.Height], maximized)
+                    default = [work.Right - int(368 * scale), work.Top + int(26 * scale),
+                               int(348 * scale), int(176 * scale)]
+                    self._place(self._positions.get("mini", default), mini=True)
                     form.TopMost = True
                 elif command == "expand" and self._saved:
-                    bounds, minimum, was_max = self._saved
+                    self._save_position()
+                    bounds, was_max = self._saved
                     form.TopMost = False
-                    form.MinimumSize = minimum
-                    form.Bounds = bounds
-                    if was_max:
-                        form.WindowState = FormWindowState.Maximized
                     self._saved = None
+                    self._place(bounds)
+                    if was_max:
+                        form.MaximizedBounds = Screen.FromControl(form).WorkingArea
+                        form.WindowState = FormWindowState.Maximized
                 elif command.startswith("size-") and not maximized and not self._saved:
                     edges = ("w", "e", "n", "nw", "ne", "s", "sw", "se")
                     if command[5:] in edges:
