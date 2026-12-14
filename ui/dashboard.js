@@ -226,10 +226,53 @@ function loadDate(stamp){
   fillPick('quarterPick',1,4,Math.floor(date.getUTCMonth()/3)+1,' 季度');
   previewDate();
 }
-$('dates').onclick=()=>{
-  unit=chosen?.unit||'day';
+function rangeMenu(open,restore=false){
+  $('rangeMenu').hidden=!open;
+  $('dates').setAttribute('aria-expanded',String(open));
+  if(open){
+    hideTip();
+    setMenu(false);
+    $('rangeMenu').scrollTop=0;
+  }else if(restore)$('dates').focus();
+}
+function rangeCaption(period){
+  if(period!=='custom')return period==='all'?'累计用量':labels[period];
+  const date=localDate(chosen.start);
+  const year=date.getUTCFullYear(),month=date.getUTCMonth()+1;
+  switch(chosen.unit){
+    case 'week':return isoDay(chosen.start)+' 至 '+isoDay(chosen.end);
+    case 'month':return year+' 年 '+month+' 月';
+    case 'quarter':return year+' 年第 '+Math.ceil(month/3)+' 季度';
+    default:return isoDay(chosen.start);
+  }
+}
+$('dates').onclick=()=>rangeMenu($('rangeMenu').hidden);
+$('rangeMenu').onclick=e=>{
+  const btn=e.target.closest('button');
+  if(!btn)return;
+  rangeMenu(false,true);
+  if(!btn.dataset.unit)return; // Presets are handled by the shared click listener.
+  unit=btn.dataset.unit;
   loadDate(chosen?.start??Date.now()/1000);
   $('picker').showModal();
+};
+function dismissRangeMenu(e){
+  if(!$('rangeMenu').hidden&&!$('moreRanges').contains(e.target))rangeMenu(false);
+}
+document.addEventListener('pointerdown',dismissRangeMenu);
+document.addEventListener('focusin',dismissRangeMenu);
+window.addEventListener('blur',()=>rangeMenu(false));
+$('moreRanges').onkeydown=e=>{
+  if(e.key==='Escape'){
+    e.preventDefault();rangeMenu(false,true);return;
+  }
+  if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+  e.preventDefault();
+  const forward=e.key==='ArrowDown';
+  if($('rangeMenu').hidden)rangeMenu(true);
+  const visible=[...$('rangeMenu').querySelectorAll('button')].filter(b=>b.offsetWidth);
+  const i=visible.indexOf(e.target);
+  visible[i<0?(forward?0:visible.length-1):(i+(forward?1:-1)+visible.length)%visible.length].focus();
 };
 $('parts').onchange=previewDate;
 $('units').onclick=e=>{
@@ -830,14 +873,17 @@ function selectPeriod(period,remember=true){
   if(!Object.hasOwn(labels,period))return;
   pageState.period=period;
   if(period!=='custom')regularPeriod=period;
-  $('dates').classList.toggle('active',period==='custom');
-  $('dates').setAttribute('aria-pressed',String(period==='custom'));
-  $('dates').querySelector('span').textContent=period==='custom'?(chosen.unit==='week'?isoDay(chosen.start)+' 周':chosen.label):'按日期';
-  document.querySelectorAll('[data-period]').forEach(btn=>{
-    const active=btn.dataset.period===period;
+  const quick=$('quickRanges').querySelector('[data-period="'+period+'"]');
+  $('dates').classList.toggle('active',!quick);
+  $('selectedRange').textContent=rangeCaption(period);
+  $('dates').title='选择统计时段，当前为'+labels[period];
+  for(const btn of $('period').querySelectorAll('[data-period],[data-unit]')){
+    const active=btn.dataset.period===period || (period==='custom'&&btn.dataset.unit===chosen.unit);
     btn.classList.toggle('active',active);
-    btn.setAttribute('aria-pressed',active);
-  });
+    btn.setAttribute('aria-pressed',String(active));
+    btn.querySelector('svg')?.remove();
+    if(active&&btn.closest('#rangeMenu'))btn.insertAdjacentHTML('beforeend',icon('check'));
+  }
   hideTip();
   render();
   if(remember){
@@ -848,7 +894,7 @@ function selectPeriod(period,remember=true){
 }
 function navigate(page){
   if(!Object.hasOwn(pages,page))return;
-  hideTip();setMenu(false);
+  hideTip();setMenu(false);rangeMenu(false);
   pageState.page=page;
   pageState.sort=page==='history'?'name':'total';pageState.descending=true;
   document.querySelectorAll('[data-page]').forEach(btn=>{
@@ -885,6 +931,7 @@ function chooseMetric(key){
 function toggleMini(){
   if(!version || document.querySelector('dialog[open]'))return;
   setMenu(false);hideTip();
+  rangeMenu(false);
   pageState.mini=!pageState.mini;
   document.body.classList.toggle('mini',pageState.mini);
   updateCadence();
@@ -940,7 +987,7 @@ document.addEventListener('keydown',e=>{
   const index=(buttons.indexOf(e.target)+direction+buttons.length)%buttons.length;
   const next=buttons[index];
   next.focus();
-  if(!menu&&next.id!=='dates')next.click();
+  if(!menu)next.click();
 });
 $('back').onclick=goBack;
 $('drawer').oncancel=e=>{e.preventDefault();goBack()};

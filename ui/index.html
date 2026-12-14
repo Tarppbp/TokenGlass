@@ -39,14 +39,30 @@
       <div class="switch" id="liveRanges" aria-label="实时窗口" hidden>
         <button class="active" value="60" aria-pressed="true">60 秒</button><button value="300">5 分钟</button><button value="900">15 分钟</button>
       </div>
-      <div class="switch" id="period" hidden aria-label="统计时段">
-        <button data-period="today">今天</button>
-        <button data-period="12h">12 小时</button>
-        <button data-period="24h" class="active">24 小时</button>
-        <button data-period="7d">7 天</button>
-        <button data-period="30d">30 天</button>
-        <button data-period="all" title="本机保留的全部记录">累计</button>
-        <button id="dates" aria-haspopup="dialog"><i data-icon="calendar"></i><span>按日期</span></button>
+      <div id="period" hidden role="group" aria-label="统计时段">
+        <div class="switch" id="quickRanges">
+          <button data-period="today">今天</button>
+          <button data-period="24h">24 小时</button>
+          <button data-period="7d">7 天</button>
+        </div>
+        <div id="moreRanges">
+          <button id="dates" aria-expanded="false" aria-controls="rangeMenu">
+            <span id="moreLabel">更多</span><span id="selectedRange"></span><i data-icon="down"></i>
+          </button>
+          <div id="rangeMenu" class="popup" role="group" aria-label="选择统计时段" hidden>
+            <button class="compactRange" data-period="today">今天</button>
+            <button data-period="12h">最近 12 小时</button>
+            <button class="compactRange" data-period="24h">最近 24 小时</button>
+            <button class="compactRange" data-period="7d">最近 7 天</button>
+            <button data-period="30d">最近 30 天</button>
+            <button data-period="all" title="本机保留的全部记录">累计用量</button>
+            <hr>
+            <button data-unit="day" aria-haspopup="dialog">按日查询</button>
+            <button data-unit="week" aria-haspopup="dialog">按周查询</button>
+            <button data-unit="month" aria-haspopup="dialog">按月查询</button>
+            <button data-unit="quarter" aria-haspopup="dialog">按季度查询</button>
+          </div>
+        </div>
       </div>
       <button id="sync" title="立即刷新" data-key="Ctrl+R" aria-label="立即刷新"><i data-icon="sync"></i></button>
     </section>
