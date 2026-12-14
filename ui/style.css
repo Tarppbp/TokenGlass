@@ -400,3 +400,47 @@ kbd{font:13px var(--mono);text-align:right}
   .number-line{flex-wrap:wrap;row-gap:0}
   #calendar button{padding:5px 8px}
 }
+
+/* Secondary figures follow the token totals without changing the chart palette. */
+.costLink,#tinyCost,.taskCost,#calendar small{font:500 12px/1.4 var(--mono);letter-spacing:-.02em;color:var(--dim);white-space:nowrap}
+.costLink{margin-top:4px;font-size:clamp(12px,1.36cqw,16px)}
+button.costLink{color:var(--mid);border-radius:5px}
+button.costLink:hover,#priceCheck{color:var(--accent)}
+.costGroup{display:flex;flex-direction:column;align-items:flex-start}
+#change{padding-top:1px}
+.taskCost{display:block}
+.tinySum{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+#tinyCost,.costCell,.taskCost{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#tinyValue{font-size:clamp(22px,8vw,30px)}
+#calendar small{display:block;min-height:15px;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#calendar button{gap:0}
+#calendar b{margin-top:auto}
+#priceStatus{white-space:pre-line;line-height:1.7}
+#priceCheck{padding:6px;border-radius:8px}
+#priceCheck:hover{background:var(--hover)}
+#preferences{scrollbar-width:thin}
+#preferences h3{scroll-margin:12px}
+.table-row{grid-template-columns:minmax(128px,1.75fr) repeat(4,minmax(0,1fr)) minmax(96px,1.15fr) 76px;gap:7px}
+.table-row .amount{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#summary{text-align:right}
+@container(max-width:920px){
+  .table-row{grid-template-columns:minmax(103px,1.5fr) repeat(4,minmax(0,1fr)) minmax(84px,1.15fr) 66px;gap:4px;font-size:12px}
+  .historyDay{gap:4px}
+  .search{width:31%}
+  #summary,#monthTotal{font-size:12px}
+  #summary strong{font-size:13px}
+  .number-line{gap:0 20px}
+  #calendar button{padding:4px 7px}
+  .liveMetrics>div+div{padding-left:2cqw}
+}
+@media(max-height:700px){
+  #calendar{grid-auto-rows:minmax(58px,1fr);gap:4px;margin-top:4px}
+  #calendar button{padding-block:3px}
+  #calendar b{font-size:13px}
+  .liveMetrics{margin-bottom:2px}
+  .costLink{margin-top:0}
+}
+
+#preferences>.card-heading{position:sticky;top:-24px;z-index:2;background:var(--menu);margin:-24px -24px 0;padding:16px 24px 10px}
+#preferences h3{scroll-margin:64px}
+#columns [data-sort=share]{font-size:12px}

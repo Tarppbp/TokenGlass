@@ -79,9 +79,9 @@
     <section id="monitor" hidden>
       <article class="card">
         <div class="liveMetrics">
-          <div><span id="liveWindow"></span><button id="liveTotal" title="复制精确数值"></button></div>
-          <div><span>近 10 秒平均</span><b id="liveRate"></b></div>
-          <div><span title="所选时间内有新增记录的主会话">活跃任务</span><b id="liveCount"></b></div>
+          <div><span id="liveWindow"></span><button id="liveTotal" title="复制精确数值"></button><button class="costLink" id="liveCost"></button></div>
+          <div><span>近 10 秒平均</span><b id="liveRate"></b><div class="costLink" id="minuteCost"></div></div>
+          <div><span title="所选时间内有新增记录的主会话">活跃任务</span><b id="liveCount"></b><div class="costLink" id="coverage"></div></div>
         </div>
         <div class="card-heading liveNote">
           <span id="stepLabel" title="单击锁定，拖选查看原始用量合计">Token / 秒</span>
@@ -117,7 +117,7 @@
         </div>
         <div class="number-line">
           <button class="total" id="total" title="复制精确数值"></button>
-          <span id="change"></span>
+          <div class="costGroup"><button class="costLink" id="overviewCost"></button><span id="change"></span></div>
         </div>
         <div id="chart" class="plot" tabindex="0" aria-label="用量趋势"></div>
         <div id="composition"></div>
@@ -166,7 +166,7 @@
       <span id="tinyPeriod"></span><button id="expand" title="展开至主窗口" data-key="Ctrl+M"><i data-icon="expand"></i></button>
       <button data-window="close" title="退出 TokenGlass"><i data-icon="close"></i></button>
     </div>
-    <div id="tinyValue">—</div>
+    <div class="tinySum"><div id="tinyValue">—</div><span id="tinyCost"></span></div>
     <div id="tinyChart"></div>
     <div class="tiny-foot"><span id="tinyMinute"></span><span id="tinyQuota"></span></div>
   </div>
@@ -202,8 +202,15 @@
     <h3>键盘</h3>
     <label class="preference">启用快捷键<input id="shortcuts" type="checkbox" aria-controls="shortcutList"></label>
     <div class="keys" id="shortcutList" hidden>切换页面 <kbd>Ctrl + 1–5</kbd>切换侧栏 <kbd>Ctrl + B</kbd>搜索列表 <kbd>Ctrl + F</kbd>置顶小窗 <kbd>Ctrl + M</kbd>立即刷新 <kbd>Ctrl + R</kbd>设置 <kbd>Ctrl + ,</kbd>查看图表数据 <kbd>← / →</kbd></div>
+    <h3 id="pricingHeading">API 价格</h3>
+    <label class="preference">自动更新价格<input id="autoPrices" type="checkbox"></label>
+    <div class="preference"><label for="priceMode">计算方式</label><select id="priceMode"><option value="history">历史价格</option><option value="current">当前价格</option></select></div>
+    <div class="preference"><span id="priceSource"></span><button id="priceCheck">检查更新</button></div>
+    <p id="priceStatus" role="status"></p>
+    <p>按 OpenAI 标准文本费率估算，未计工具费、缓存写入及服务档位差价。历史价格按发现变更时间切换，更早记录用首份快照估算。所有费用以美元（USD）显示。</p>
+    <p>开启后每 24 小时访问 OpenAI 官网，官网异常时尝试 GitHub 备份。仅下载公开数据。</p>
     <h3>关于</h3>
-    <div class="preference"><span>TokenGlass 1.2.0</span><button id="repository">GitHub ↗</button></div>
+    <div class="preference"><span>TokenGlass 1.3.0</span><button id="repository">GitHub ↗</button></div>
   </dialog>
   <div id="tooltip" hidden></div>
   <div id="toast" role="status" hidden></div>

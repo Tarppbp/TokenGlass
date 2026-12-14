@@ -77,10 +77,87 @@ function badges(kind,id,index){
   return '<span class="item-name"><span class="badge" style="--tone:'+tone+'">'+
     icon('chip')+'</span><span class="ellipsis" title="'+escapeText(name)+'">'+escapeText(name)+'</span></span>';
 }
-const settings={theme:'light',start:'monitor',smooth:true,compact:false,reduce:false,shortcuts:false};
+const settings={autoPrices:true,historical:true,theme:'light',start:'monitor',smooth:true,compact:false,reduce:false,shortcuts:false};
 const prefersDark=matchMedia('(prefers-color-scheme: dark)');
 const narrow=matchMedia('(max-width: 999px)');
 let regularPeriod='24h', pollTimer, cadence=0;
+let prices=null,updating=false,priceMemo=new WeakMap();
+function modelRates(id){
+  const key=String(id).trim().toLowerCase().replace(/^openai\//,'');
+  const exact=prices?.models?.[key];
+  return Array.isArray(exact)?exact:prices?.models?.[key.replace(/-\d{4}-\d\d-\d\d$/,'')];
+}
+function quote(row){
+  if(priceMemo.has(row))return priceMemo.get(row);
+  const [at,,id,total,cached,output]=row;
+  const versions=modelRates(id);
+  let result=null;
+  if(Array.isArray(versions)){
+    const version=settings.historical?(versions.findLast(v=>v[0]<=at)||versions[0]):versions.at(-1);
+    const rates=version[1],input=total-output;
+    const i=rates.length===6&&input>272000?3:0;
+    const fresh=(input-cached)*rates[i],hit=cached*(rates[i+1]??rates[i]),out=output*rates[i+2];
+    result={usd:(fresh+hit+out)/1e6,early:settings.historical&&at<versions[0][0],
+      stale:prices.missing?.includes(id.toLowerCase()),fallback:cached>0&&rates[i+1]===null};
+  }
+  priceMemo.set(row,result);
+  return result;
+}
+function monetary(value){
+  if(value>0&&value<.000001)return '<$0.000001';
+  const digits=value>0&&value<.01?6:value<1?4:2;
+  return '$'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:digits});
+}
+function cost(v){
+  if(v.total&&v.missing===v.total)return '未计价';
+  return (v.missing?'部分 ':'')+monetary(v.usd);
+}
+function coverage(v){
+  return v.missing?'已计价 '+pct(v.total-v.missing,v.total):'全部已计价';
+}
+function explanation(v){
+  return ['API 等值估算 · '+(settings.historical?'历史价格':'当前价格'),coverage(v),
+    v.early?'早期记录按首份快照估算':'',v.stale?'含已下架模型的最近价格':'',
+    v.fallback?'缺少缓存价时按输入价估算':'',v.missing?fmt(v.missing)+' tokens 未计价':''].filter(Boolean).join(' · ');
+}
+function costLabel(id,v,prefix='API 估算 '){
+  const el=$(id);
+  el.textContent=prefix+cost(v);
+  el.title=explanation(v);
+}
+function priceInfo(){
+  if(!prices)return;
+  const stamp=t=>isoDay(t)+' '+timeText(t);
+  $('priceSource').textContent=prices.source+' · '+Object.keys(prices.models).length+' 个模型';
+  $('priceStatus').textContent='价格快照 '+stamp(prices.at)+
+    (prices.checked?'\n上次检查 '+stamp(prices.checked):'')+(prices.warning?'\n'+prices.warning:'');
+}
+async function loadPrices(mode){
+  if(!api?.prices||updating)return;
+  if(mode==='auto'&&(!settings.autoPrices||(prices?.checked&&Date.now()/1000-prices.checked<86400)))return;
+  updating=true;
+  $('priceCheck').disabled=true;
+  $('priceCheck').textContent='检查中…';
+  try{
+    prices=await api.prices(mode);
+    priceMemo=new WeakMap();
+    priceInfo();
+    if(current)render();
+  }catch{$('priceStatus').textContent='暂时无法读取价格，请稍后重试'}
+  finally{
+    updating=false;
+    $('priceCheck').disabled=false;
+    $('priceCheck').textContent='检查更新';
+  }
+}
+$('autoPrices').onchange=e=>{settings.autoPrices=e.target.checked;save();loadPrices('auto')};
+$('priceMode').onchange=e=>{settings.historical=e.target.value==='history';priceMemo=new WeakMap();save();render()};
+$('priceCheck').onclick=()=>loadPrices('manual');
+$('overviewCost').onclick=$('liveCost').onclick=()=>{
+  $('settings').click();
+  $('autoPrices').focus({preventScroll:true});
+  $('pricingHeading').scrollIntoView({block:'start'});
+};
 function applyLayout(){
   const compact=narrow.matches||settings.compact;
   document.body.classList.toggle('compact',compact);
@@ -91,6 +168,8 @@ function applyLayout(){
 function applyPreferences(){
   for(const b of $('appearance').children)b.setAttribute('aria-pressed',b.value===settings.theme);
   $('defaultPage').value=settings.start;
+  $('autoPrices').checked=settings.autoPrices;
+  $('priceMode').value=settings.historical?'history':'current';
   $('reduce').checked=settings.reduce;
   $('shortcuts').checked=settings.shortcuts;
   $('shortcutList').hidden=!settings.shortcuts;
@@ -195,24 +274,25 @@ function drawCalendar(){
   $('nextMonth').disabled=$('thisMonth').disabled=picker.value>=thisMonth;
   const [y,m]=picker.value.split('-').map(Number);
   const {start,end}=calendarRange('month',y,m-1,1);
-  const days=new Map();
-  let sum=0;
+  const days=new Map(),monthCounts=emptyCounts();
   for(const row of getRange(start,Math.min(now,end))){
     const day=Math.floor((row[0]-start)/86400);
-    days.set(day,(days.get(day)||0)+row[3]);
-    sum+=row[3];
+    if(!days.has(day))days.set(day,emptyCounts());
+    add(days.get(day),row);
+    add(monthCounts,row);
   }
-  $('monthTotal').textContent=days.size+' 天有记录 · '+fmt(sum)+' tokens';
+  $('monthTotal').textContent=days.size+' 天有记录 · '+fmt(monthCounts.total)+' tokens · '+cost(monthCounts);
+  $('monthTotal').title=explanation(monthCounts);
   let html=[...'一二三四五六日'].map(d=>'<span>'+d+'</span>').join('');
-  const peak=Math.max(1,...days.values()),offset=(localDate(start).getUTCDay()+6)%7;
+  const peak=Math.max(1,...Array.from(days.values(),d=>d.total)),offset=(localDate(start).getUTCDay()+6)%7;
   for(let i=0;start+i*86400<=end;i++){
-    const date=isoDay(start+i*86400),total=days.get(i);
-    const title=date+' · '+(total===undefined?'暂无记录':fmt(total)+' tokens');
+    const date=isoDay(start+i*86400),entry=days.get(i),total=entry?.total;
+    const title=date+' · '+(total===undefined?'暂无记录':fmt(total)+' tokens · '+cost(entry)+' · '+explanation(entry));
     const shade=total?Math.round(4+15*total/peak):0;
     html+='<button data-day="'+date+'" title="'+title+'" aria-label="'+title+'" '+
       (total===undefined?'disabled ':'')+(date===isoDay(now)?'aria-current="date" ':'')+
       'style="--heat:'+shade+'%;'+(!i?'grid-column-start:'+(offset+1):'')+'">'+
-      '<span>'+(i+1)+'</span><b>'+(total===undefined?'—':compact(total))+'</b></button>';
+      '<span>'+(i+1)+'</span><b>'+(total===undefined?'—':compact(total))+'</b><small>'+(entry?escapeText(cost(entry)):'')+'</small></button>';
   }
   patchList('calendar',html);
 }
@@ -390,9 +470,16 @@ function range(period,stamp){
   return stamp-durations[period];
 }
 function emptyCounts(id=''){
-  return {id,total:0,fresh:0,cached:0,output:0,reason:0,calls:0};
+  return {id,total:0,fresh:0,cached:0,output:0,reason:0,calls:0,usd:0,missing:0,early:false,stale:false,fallback:false};
 }
 function add(to,row){
+  const q=quote(row);
+  if(q){
+    to.usd+=q.usd;
+    to.early||=q.early;
+    to.stale||=q.stale;
+    to.fallback||=q.fallback;
+  }else to.missing+=row[3];
   to.total+=row[3]; to.cached+=row[4]; to.output+=row[5]; to.reason+=row[6];
   to.fresh+=row[3]-row[4]-row[5]; to.calls++;
 }
@@ -434,6 +521,7 @@ function drawMetric(){
   const key=pageState.metric;
   $('metric').querySelector('span').textContent=metrics[key];
   showNumber('total',current.totals[key]);
+  costLabel('overviewCost',current.totals,key==='total'?'API 估算 ':'全量估算 ');
   $('interval').textContent=pageState.period==='custom'?chosen.label:pageState.period==='all'?
     isoDay(rangeStart)+' 至今':timeText(rangeStart,'full')+' – '+timeText(rangeEnd,'full');
   $('interval').title='日本时间（UTC+9）';
@@ -856,19 +944,29 @@ function table(){
   $('monthTools').hidden=$('calendar').hidden=!calendar;
   $('tableWrap').hidden=document.querySelector('.list-tools').hidden=calendar;
   if(calendar){drawCalendar();return}
-  const columns={name:history?'日期':kind==='projects'?'项目名称':'模型名称',total:'总用量',cached:'缓存输入',fresh:'未缓存输入',output:'输出',share:'占比'};
+  const columns={name:history?'日期':kind==='projects'?'项目名称':'模型名称',total:'总用量',cached:'缓存输入',fresh:'未缓存输入',output:'输出',usd:'API 估算',share:'占比'};
   const keyword=$('search').value.trim().toLowerCase();
   const list=(history?drawHistory():current[kind]).filter(item=>label(kind,item.id).toLowerCase().includes(keyword));
   const col=pageState.sort;
+  const byCost=col==='usd';
+  columns.share=byCost?'费用占比':'用量占比';
   list.sort((a,b)=>{
+    if(col==='usd'&&(a.missing===a.total)!==(b.missing===b.total))return a.missing===a.total?1:-1;
     const delta=col==='name'?label(kind,a.id).localeCompare(label(kind,b.id),'zh-CN'):col==='share'?a.total-b.total:a[col]-b[col];
     return pageState.descending?-delta:delta;
   });
-  $('summary').innerHTML=(keyword?'筛选合计 · ':'')+list.length+(history?' 天':kind==='projects'?' 个项目':' 个模型')+'　<strong>'+fmt(list.reduce((s,i)=>s+i.total,0))+'</strong> tokens';
-  patchList('columns',Object.entries(columns).map(([k,v])=>'<button aria-label="'+v+(k===col?(pageState.descending?'，降序':'，升序'):'，点击排序')+'" data-sort="'+k+'" class="'+(k===col?'sorted':'')+'">'+(keyword&&k==='share'?'占全部':v)+(col===k?icon(pageState.descending?'down':'up'):'')+'</button>').join(''));
+  const filtered=emptyCounts();
+  for(const item of list){
+    for(const k of ['total','missing','usd'])filtered[k]+=item[k];
+    for(const k of ['early','fallback','stale'])filtered[k]||=item[k];
+  }
+  $('summary').title=explanation(filtered)+(byCost?' · 费用占比以全部已计价费用为分母':'');
+  $('summary').innerHTML=(keyword?'筛选合计 · ':'')+list.length+(history?' 天':kind==='projects'?' 个项目':' 个模型')+'　<strong>'+fmt(filtered.total)+'</strong> tokens · '+escapeText(cost(filtered));
+  patchList('columns',Object.entries(columns).map(([k,v])=>'<button aria-label="'+v+(k===col?(pageState.descending?'，降序':'，升序'):'，点击排序')+'" data-sort="'+k+'" class="'+(k===col?'sorted':'')+'">'+(keyword&&k==='share'&&!byCost?'占全部':v)+(col===k?icon(pageState.descending?'down':'up'):'')+'</button>').join(''));
   const rows=list.map(v=>'<button class="table-row"'+(history?' data-day="'+v.id+'" title="查看当日概览"><span class="historyDay">'+icon('calendar')+v.id+'</span>':linkTo(kind,v.id)+'>'+badges(kind,v.id,v.rank))+
     ['total','cached','fresh','output'].map(k=>'<span class="amount">'+fmt(v[k])+'</span>').join('')+
-    '<span class="pct">'+pct(v.total,current.totals.total)+'</span></button>').join('');
+    '<span class="amount costCell" title="'+escapeText(cost(v))+' · '+explanation(v)+'">'+escapeText(cost(v))+'</span>'+
+    '<span class="pct">'+(byCost?(v.usd?pct(v.usd,current.totals.usd):'—'):pct(v.total,current.totals.total))+'</span></button>').join('');
   patchList('rows',rows || (keyword?'<div class="empty">没有匹配的结果<button class="clearQuery">清除搜索</button></div>':emptyState()));
 }
 function quotaDetail(){
@@ -891,6 +989,14 @@ function activity(){
       '<div class="recent"><time title="'+timeText(t,'full')+'">'+timeText(t,'sec')+'</time><span class="ellipsis">'+escapeText(projectName(id))+'<small>'+escapeText(m)+'</small></span><b>+'+fmt(n)+'</b></div>').join('')||emptyState())+
     '<p>按主会话归集项目，包含子代理和自动审查。跨日用量按每条记录的时间计算。7 天与 30 天均从当前时刻向前滚动。</p>';
 }
+function unitPrices(id){
+  const rates=modelRates(id)?.at(-1)?.[1];
+  if(!rates)return '<p>没有匹配的 OpenAI 公开价格，这个模型的用量未计入估算。</p>';
+  const label=i=>[rates[i],rates[i+1],rates[i+2]].map(n=>n===null?'—':'$'+n).join(' / ');
+  return '<div class="detail-block">'+pair('最新单价 · 每百万 Token','USD')+
+    '<p>输入 / 缓存输入 / 输出</p>'+pair(rates.length===6?'标准上下文':'标准',label(0))+
+    (rates.length===6?pair('长上下文',label(3)):'')+'</div>';
+}
 function breakdown(kind,id,parent){
   const isProject=kind==='projects';
   const scope=parent?current.rows.filter(row=>row[parent.kind==='projects'?1:2]===parent.id):current.rows;
@@ -905,8 +1011,10 @@ function breakdown(kind,id,parent){
   const share=parent?(isProject?'该模型':'该项目'):'全部';
   return crumb+'<h2>'+escapeText(label(kind,id))+'</h2>'+(path?'<p>'+escapeText(path)+'</p>':'')+
     '<div class="big-number">'+fmt(v.total)+'</div><p>'+periodLabel()+' · 占'+share+'用量 '+pct(v.total,base)+'</p>'+
-    '<div class="detail-block">'+pair('缓存输入',fmt(v.cached))+pair('未缓存输入',fmt(v.fresh))+pair('输出',fmt(v.output))+
+    '<div class="detail-block">'+pair('API 等值估算',cost(v))+'<p>'+explanation(v)+'</p>'+
+    pair('缓存输入',fmt(v.cached))+pair('未缓存输入',fmt(v.fresh))+pair('输出',fmt(v.output))+
     pair('其中推理输出',fmt(v.reason))+pair('输入缓存命中率',pct(v.cached,v.cached+v.fresh))+pair('用量记录',fmt(v.calls)+' 条')+'</div>'+
+    (isProject?'':unitPrices(id))+
     (parent?'<button class="globalDetail" data-global="true"'+linkTo(kind,id)+'>查看该'+
       (isProject?'项目的全部模型':'模型的全部项目')+'用量'+icon('next')+'</button>':
       '<h3>'+(isProject?'使用的模型':'使用该模型的项目')+'</h3>'+(items||emptyState()));
@@ -963,6 +1071,12 @@ function liveRate(){
 function drawMonitor(){
   const rows=current.rows;
   showNumber('liveTotal',current.totals.total);
+  costLabel('liveCost',current.totals);
+  const minute=emptyCounts();
+  for(const row of getRange(now-59,now))add(minute,row);
+  costLabel('minuteCost',minute,'近 1 分钟 ');
+  $('coverage').textContent=current.totals.total?coverage(current.totals):'暂无用量';
+  $('coverage').title=explanation(current.totals);
   $('liveWindow').textContent=periodLabel()+'用量';
   $('liveTotal').classList.toggle('wide',current.totals.total>=1000000000);
   const rate=liveRate();
@@ -997,7 +1111,7 @@ function drawMonitor(){
     const models=escapeText([...t.models].join('、'));
     return '<button class="task"'+linkTo('projects',t.id)+'><span class="ellipsis" title="'+escapeText(t.name)+'">'+escapeText(t.name)+'</span>'+
       '<span class="ellipsis" title="'+models+'">'+models+'</span><span>'+fmt(t.input)+'</span><span>'+fmt(t.output)+'</span>'+
-      '<strong>'+fmt(t.total)+'</strong><span>'+timeText(t.last,'sec')+'</span></button>';
+      '<strong>'+fmt(t.total)+'<small class="taskCost">'+escapeText(cost(t))+'</small></strong><span>'+timeText(t.last,'sec')+'</span></button>';
   }).join('')||(data.events.length?'<div class="idle">这段时间没有新增用量，正在等待 Codex 写入记录。</div>':emptyState());
   // Keep row elements stable during updates so pointerdown/up hit the same task.
   const box=$('tasks');
@@ -1042,6 +1156,7 @@ function drawMini(){
   $('tinyPeriod').textContent=periodLabel()+(key==='total'?'':' · '+metrics[key]);
   $('tinyPeriod').title=periodLabel()+' · '+metrics[key];
   showNumber('tinyValue',current.totals[key]);
+  costLabel('tinyCost',current.totals,key==='total'?'≈ ':'全量 ');
   $('tinyMinute').hidden=rangeEnd<now;
   $('tinyMinute').textContent=isMonitor()?liveRate():'近 1 分钟 +'+fmt(getRange(now-59,now).reduce((counts,row)=>{add(counts,row);return counts},emptyCounts())[key]);
   const q=data.quota;
@@ -1335,6 +1450,10 @@ async function start(){
   selectPeriod(prefs.period||'24h',false);
   navigate(settings.start);
   status();updateCadence();
+  await loadPrices('local');
+  loadPrices('auto');
+  setInterval(()=>loadPrices('auto'),60000);
+  window.addEventListener('focus',()=>loadPrices('auto'));
 
 }
 window.addEventListener('pywebviewready',start);

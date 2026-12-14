@@ -11,6 +11,7 @@ import zlib
 
 import webview
 from engine import Engine
+from pricing import PriceBook
 
 
 ROOT = Path(__file__).resolve().parent
@@ -108,6 +109,7 @@ def fit_bounds(rect, work, minimum, snap=0):
 class Bridge:
     def __init__(self, monitor):
         self._monitor = monitor
+        self._prices = PriceBook(DATA)
         self._window = None
         self._saved = None
         self._settings = DATA / "preferences.json"
@@ -128,6 +130,11 @@ class Bridge:
         except (OSError, ValueError):
             pass
 
+    def prices(self, mode):
+        if mode == "local":
+            return self._prices.state
+        return self._prices.refresh(force=mode == "manual")
+
     def preferences(self):
         try:
             prefs = json.loads(self._settings.read_text("utf-8"))
@@ -145,6 +152,8 @@ class Bridge:
         prefs = {"theme": theme, "period": period, "start": options["start"]}
         for field in ("smooth", "compact", "reduce", "shortcuts"):
             prefs[field] = bool(options.get(field))
+        prefs["autoPrices"] = options.get("autoPrices", True) is True
+        prefs["historical"] = options.get("historical", True) is True
         with self._pref_lock:
             temp = self._settings.with_suffix(".tmp")
             temp.write_text(json.dumps(prefs), "utf-8")
