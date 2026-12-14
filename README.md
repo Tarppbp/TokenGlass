@@ -1,24 +1,71 @@
 # TokenGlass
 
-Windows 上的 Codex 本地用量看板。支持按项目和模型查看 Token 消耗、趋势及周额度快照。中文界面，提供浅色、深色和置顶迷你模式。
+Windows 上的 Codex 本地用量监视器。查看最近一分钟用了多少 Token、哪些任务用量最高，以及各项目和模型的历史用量。
 
-**[下载 Windows x64 版](https://github.com/Tarppbp/TokenGlass/releases/latest/download/TokenGlass.exe)** · [版本说明与校验值](https://github.com/Tarppbp/TokenGlass/releases/latest)
+**[下载 Windows x64 版](https://github.com/Tarppbp/TokenGlass/releases/latest/download/TokenGlass.exe)** · [版本说明与 SHA-256](https://github.com/Tarppbp/TokenGlass/releases/latest)
 
-![TokenGlass 用量概览，使用模拟数据](docs/overview.png)
+只读取本机记录，无需 API Key。监测本身不消耗 Token。
 
-图中项目、用量、模型分布和额度均为模拟数据。
+![浅色实时监测，显示每秒新增量、近十秒均速和任务排名](docs/live-silver.png)
 
-## 快速使用
+| 深色实时监测 | 用量概览 |
+| --- | --- |
+| [![深色曲线和任务列表](docs/live-graphite.png)](docs/live-graphite.png) | [![历史趋势、周额度快照、项目排名和模型分布](docs/overview-silver.png)](docs/overview-silver.png) |
 
-在有 Codex 本地会话记录的 Windows 电脑上运行 TokenGlass.exe。已在 Windows 11 x64 测试，需要 Microsoft Edge WebView2 Runtime。首次启动会建立本机索引，日志较多时请稍候。
+### 置顶小窗
 
-- **时间范围**　今天、最近 12 小时、24 小时、7 天、30 天，或累计全部本地记录。
-- **按日期**　选择日、周、月或季度。按周查询时选择该周任意一天。日期按日本时间 UTC+9 划分，周一为每周第一天，季度从 1、4、7、10 月开始。
-- **查看详情**　点击项目或模型查看明细，点击总数复制数值。Ctrl + M 切换迷你窗口，Ctrl + R 刷新。
+按 **Ctrl + M** 把当前视图缩成置顶小窗，再按一次返回。下图为实时页的小窗。
+
+![实时监测置顶小窗](docs/mini-silver.png)
+
+以上截图均使用模拟数据。
+
+## 快速开始
+
+1. 在有 Codex 会话记录的 Windows 电脑上下载并运行 `TokenGlass.exe`。升级时先退出旧版，再替换程序文件。
+2. 首次启动会建立本地索引。进入「实时」，选择 60 秒、5 分钟或 15 分钟，点击表头排序，点击任务查看模型明细。
+3. 在「概览」切换今天、近 12 小时、24 小时、7 天、30 天或累计。点击总数可复制数值。
+4. 在「历史」搜索日期，点击某天查看当日概览。也可通过「按日期」选择日、周、月或季度。
+
+已在 Windows 11 x64 测试，需要 Microsoft Edge WebView2 Runtime。当前程序未做数字签名，可在版本说明中核对文件校验值。
+
+## 如何读懂实时曲线
+
+Codex 会分批写入日志。曲线按秒统计写入量，包含输入与输出。**近 10 秒平均**是这段时间内新增的 Token 总数除以 10，不能用来衡量模型的纯输出速度。
+
+| 时间窗口 | 每秒一个数据点 | 平滑模式的加权范围 |
+| --- | ---: | ---: |
+| 60 秒 | 60 点 | 最近 5 秒 |
+| 5 分钟 | 300 点 | 最近 9 秒 |
+| 15 分钟 | 900 点 | 最近 15 秒 |
+
+平滑曲线的峰值可能延后。点击「平滑」切换到原始曲线，或悬停查看该秒原值。总量与排名始终按原始记录计算。「最近一条」显示最近一次写入，即使它已超出当前窗口。
+
+| 窗口状态 | 日志检查间隔 |
+| --- | --- |
+| 前台主窗口、可见的置顶小窗 | 约 1 秒 |
+| 普通后台 | 约 5 秒 |
+| 最小化到任务栏 | 约 15 秒 |
+
+恢复前台时会补读新增记录。日历统计采用日本时间（UTC+9），每周从周一开始，季度从 1、4、7、10 月开始。
+
+## 操作与设置
+
+左下角的「设置」可选择浅色、深色或跟随系统，指定启动页面，调整曲线平滑与动态效果。
+
+| 快捷键 | 操作 |
+| --- | --- |
+| Ctrl + 1 至 5 | 依次打开概览、实时、项目、模型、历史 |
+| Ctrl + B | 展开或收起侧栏，窄窗口自动收起 |
+| Ctrl + F | 搜索项目、模型或日期 |
+| Ctrl + M | 切换置顶小窗 |
+| Ctrl + R | 立即刷新 |
+| Ctrl + , | 打开设置 |
+| ← / → | 图表获得焦点后逐点查看数值 |
 
 ## 数据与隐私
 
-监测本身不消耗 Token。应用约每 3 秒检查一次本机日志，不调用模型 API，无需 API Key，不上传会话。默认读取用户目录下的 `.codex`，也可设置 `CODEX_HOME`。数据源包括 `sessions`、`archived_sessions` 下的 JSONL 和 Zstandard 压缩日志，以及 `state_*.sqlite` 中的会话元数据。索引与偏好保存在 `%LOCALAPPDATA%\TokenGlass`。分享界面截图前请检查项目名、标题与路径。
+应用不调用模型 API，不上传会话。默认读取用户目录下的 `.codex`，也可设置 `CODEX_HOME`。数据源包括 `sessions`、`archived_sessions` 下的 JSONL 和 Zstandard 压缩日志，以及 `state_*.sqlite` 中的会话元数据。索引与偏好保存在 `%LOCALAPPDATA%\TokenGlass`。分享界面截图前请检查项目名、标题与路径。
 
 累计值受本机保留记录限制。已删除、未同步或缺少计数的记录无法计入。项目按主会话归集，包含子代理及自动审查。输入包含缓存输入，输出包含推理部分。周额度显示日志中的最新快照，切换历史日期不会回溯额度。Token 总数与账户额度百分比没有固定换算关系。
 

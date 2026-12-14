@@ -8,16 +8,23 @@
   <style>{{style.css}}</style>
 </head>
 <body>
-  <div class="wall" aria-hidden="true"></div>
-  <header id="bar">
-    <div class="brand pywebview-drag-region">{{logo.svg}}TokenGlass</div>
-    <nav class="switch" aria-label="页面">
-      <button data-page="home" class="active"><i data-icon="grid"></i>概览</button>
-      <button data-page="projects"><i data-icon="folder"></i>项目</button>
-      <button data-page="models"><i data-icon="layers"></i>模型</button>
+  <aside id="sidebar" aria-label="应用导航">
+    <div class="brand pywebview-drag-region" title="TokenGlass">{{logo.svg}}<span>TokenGlass</span></div>
+    <nav aria-label="页面">
+      <button data-page="home" title="概览 (Ctrl+1)"><i data-icon="grid"></i><span>概览</span></button>
+      <button data-page="monitor" title="实时 (Ctrl+2)"><i data-icon="activity"></i><span>实时</span></button>
+      <button data-page="projects" title="项目 (Ctrl+3)"><i data-icon="folder"></i><span>项目</span></button>
+      <button data-page="models" title="模型 (Ctrl+4)"><i data-icon="layers"></i><span>模型</span></button>
+      <button data-page="history" title="历史 (Ctrl+5)"><i data-icon="clock"></i><span>历史</span></button>
     </nav>
+    <button id="settings" title="设置 (Ctrl+,)" aria-haspopup="dialog"><i data-icon="gear"></i><span>设置</span></button>
+  </aside>
+  <header id="bar" class="pywebview-drag-region">
     <div class="tools">
-      <button id="sync" title="立即刷新 (Ctrl+R)"><i data-icon="sync"></i></button>
+      <button id="collapse" title="收起侧栏 (Ctrl+B)" aria-controls="sidebar"><i data-icon="sidebar"></i></button>
+      <button id="live" title="上次检查时间与本机用量记录"><b class="pulse"></b><span id="liveText">读取中</span><span id="checked"></span></button>
+    </div>
+    <div class="tools">
       <button id="theme" title="切换深色模式"><i data-icon="moon"></i></button>
       <button id="mini" title="置顶小窗 (Ctrl+M)"><i data-icon="mini"></i></button>
       <span class="divider"></span>
@@ -28,11 +35,11 @@
   </header>
   <main>
     <section class="toolbar">
-      <div class="intro">
-        <h1 id="pageTitle">用量概览</h1>
-        <button id="live" title="查看最新用量记录和数据来源"><b class="pulse"></b><span id="liveText">读取中</span><span id="checked"></span></button>
+      <h1 id="pageTitle">实时监测</h1>
+      <div class="switch" id="liveRanges" aria-label="实时窗口" hidden>
+        <button class="active" value="60" aria-pressed="true">60 秒</button><button value="300">5 分钟</button><button value="900">15 分钟</button>
       </div>
-      <div class="switch" id="period" aria-label="统计时段">
+      <div class="switch" id="period" hidden aria-label="统计时段">
         <button data-period="today">今天</button>
         <button data-period="12h">12 小时</button>
         <button data-period="24h" class="active">24 小时</button>
@@ -41,6 +48,7 @@
         <button data-period="all" title="本机保留的全部记录">累计</button>
         <button id="dates" aria-haspopup="dialog"><i data-icon="calendar"></i><span>按日期</span></button>
       </div>
+      <button id="sync" title="立即刷新 (Ctrl+R)" aria-label="立即刷新"><i data-icon="sync"></i></button>
     </section>
     <div id="loading" class="card">
       <div class="spinner"></div><h2 id="loadingTitle">正在读取 Codex 日志</h2>
@@ -48,6 +56,29 @@
       <progress id="progress"></progress>
       <button id="retry" class="accent" hidden>重新读取</button>
     </div>
+    <section id="monitor" hidden>
+      <article class="card">
+        <div class="liveMetrics">
+          <div><span id="liveWindow"></span><button id="liveTotal" title="复制精确数值"></button></div>
+          <div><span>近 10 秒平均</span><b id="liveRate"></b></div>
+          <div><span title="所选时间内有新增记录的主会话">活跃任务</span><b id="liveCount"></b></div>
+        </div>
+        <div class="card-heading liveNote">
+          <span id="stepLabel">Token / 秒</span>
+          <button id="smooth" title="切换平滑曲线与原始记录" aria-pressed="true"><i data-icon="activity"></i><span>平滑</span></button>
+        </div>
+        <div id="stream" class="plot" tabindex="0" aria-label="实时 Token 趋势，左右键查看记录"></div>
+      </article>
+      <article class="card">
+        <div class="card-heading"><h2>任务用量</h2><span class="latest"><span id="lastAt"></span><strong id="liveLast"></strong></span></div>
+        <div id="liveHeader" class="task">
+          <button value="name" title="任务">任务</button><span>模型</span>
+          <button value="input" title="输入"></button><button value="output" title="输出"></button>
+          <button value="total" title="总量"></button><button value="last" title="最近写入"></button>
+        </div>
+        <div id="tasks"></div>
+      </article>
+    </section>
     <section id="home" hidden>
       <article class="card chart-card">
         <div class="card-heading">
@@ -90,7 +121,7 @@
         <label class="search"><i data-icon="search"></i><input type="search" id="search" maxlength="100" autocomplete="off"></label>
         <div id="summary"></div>
       </div>
-      <div id="tableWrap">
+      <div id="tableWrap" tabindex="-1">
         <div id="columns" class="table-row"></div>
         <div id="rows"></div>
       </div>
@@ -105,7 +136,7 @@
     <div id="tinyChart"></div>
     <div class="tiny-foot"><span id="tinyMinute"></span><span id="tinyQuota"></span></div>
   </div>
-  <dialog id="drawer">
+  <dialog id="drawer" aria-labelledby="drawerType">
     <div class="drawer-top"><button id="back"><i data-icon="back"></i>返回</button><span id="drawerType"></span>
       <button id="dismiss" title="关闭 (Esc)"><i data-icon="close"></i></button></div>
     <div id="detail"></div>
@@ -124,6 +155,16 @@
       <div id="datesPreview"></div>
       <div class="card-heading"><button type="button" id="resetDate">回到今天</button><button class="accent">查看统计</button></div>
     </form>
+  </dialog>
+  <dialog id="preferences" aria-label="设置">
+    <div class="card-heading"><h2>设置</h2><button id="closePrefs" class="quiet" aria-label="关闭设置"><i data-icon="close"></i></button></div>
+    <div class="preference"><label for="appearance">外观</label><select id="appearance"><option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option></select></div>
+    <div class="preference"><label for="defaultPage">启动页面</label><select id="defaultPage"><option value="monitor">实时</option><option value="home">概览</option><option value="projects">项目</option><option value="models">模型</option><option value="history">历史</option></select></div>
+    <label class="preference">平滑实时曲线<input id="preferSmooth" type="checkbox" checked></label>
+    <p>每秒汇总日志写入量。平滑只影响曲线，悬停或按左右键可查看每秒原值。</p>
+    <label class="preference">减少动态效果<input id="reduce" type="checkbox"></label>
+    <h3>键盘快捷键</h3>
+    <div class="keys">切换页面 <kbd>Ctrl + 1–5</kbd>切换侧栏 <kbd>Ctrl + B</kbd>搜索列表 <kbd>Ctrl + F</kbd>置顶小窗 <kbd>Ctrl + M</kbd>立即刷新 <kbd>Ctrl + R</kbd>设置 <kbd>Ctrl + ,</kbd></div>
   </dialog>
   <div id="tooltip" hidden></div>
   <div id="toast" role="status" hidden></div>

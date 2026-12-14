@@ -38,6 +38,7 @@ class Monitor:
     def __init__(self):
         self.stop = threading.Event()
         self.wake = threading.Event()
+        self.interval = 3
         self.status = {"checked": 0, "error": "", "progress": [0, 0]}
         self.feed = (0, None, None)
 
@@ -63,6 +64,7 @@ class Monitor:
         engine = None
         while not self.stop.is_set():
             self.wake.clear()
+            started = time.monotonic()
             try:
                 if engine is None:
                     engine = Engine(HOME, DATA / "index")
@@ -71,7 +73,7 @@ class Monitor:
             except Exception as exc:
                 self.status = dict(self.status, error=type(exc).__name__)
                 engine = None
-            self.wake.wait(3)
+            self.wake.wait(max(0.2, self.interval - (time.monotonic() - started)))
 
 
 class Bridge:
@@ -91,12 +93,25 @@ class Bridge:
             pass
         return {}
 
-    def remember(self, theme, period):
-        if theme in ("light", "dark") and period in ("today", "12h", "24h", "7d", "30d", "all"):
-            with self._pref_lock:
-                temp = self._settings.with_suffix(".tmp")
-                temp.write_text(json.dumps({"theme": theme, "period": period}), "utf-8")
-                temp.replace(self._settings)
+    def remember(self, theme, period, options):
+        if theme not in ("light", "dark", "system") or period not in ("today", "12h", "24h", "7d", "30d", "all"):
+            return
+        if not isinstance(options, dict) or options.get("start") not in ("monitor", "home", "projects", "models", "history"):
+            return
+        prefs = {"theme": theme, "period": period, "start": options["start"]}
+        for field in ("smooth", "compact", "reduce"):
+            prefs[field] = bool(options.get(field))
+        with self._pref_lock:
+            temp = self._settings.with_suffix(".tmp")
+            temp.write_text(json.dumps(prefs), "utf-8")
+            temp.replace(self._settings)
+
+    def cadence(self, seconds):
+        if seconds in (1, 5, 15):
+            previous = self._monitor.interval
+            self._monitor.interval = seconds
+            if seconds < previous:
+                self._monitor.wake.set()
 
     def poll(self, version):
         monitor = self._monitor
@@ -199,7 +214,7 @@ def main():
     window = webview.create_window(
         TITLE, html=document(), js_api=bridge, width=width, height=height,
         min_size=(min(width, 820), min(height, 600)), frameless=True,
-        easy_drag=False, shadow=True, background_color="#EDF2F8",
+        easy_drag=False, shadow=True, background_color="#FAFAFB",
     )
     bridge._window = window
     window.events.closed += monitor.stop.set
