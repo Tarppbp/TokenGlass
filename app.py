@@ -99,7 +99,7 @@ class Bridge:
         if not isinstance(options, dict) or options.get("start") not in ("monitor", "home", "projects", "models", "history"):
             return
         prefs = {"theme": theme, "period": period, "start": options["start"]}
-        for field in ("smooth", "compact", "reduce"):
+        for field in ("smooth", "compact", "reduce", "shortcuts"):
             prefs[field] = bool(options.get(field))
         with self._pref_lock:
             temp = self._settings.with_suffix(".tmp")
@@ -158,6 +158,7 @@ class Bridge:
                     radius = ctypes.c_int(2)
                     ctypes.windll.dwmapi.DwmSetWindowAttribute(
                         wintypes.HWND(hwnd), 33, ctypes.byref(radius), 4)
+                    form.webview.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = False
                     form.webview.CoreWebView2.Settings.IsZoomControlEnabled = False
                     form.webview.CoreWebView2.Settings.IsPinchZoomEnabled = False
                 elif command == "maximize" and not self._saved:
