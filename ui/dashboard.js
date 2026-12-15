@@ -77,7 +77,7 @@ function badges(kind,id,index){
   return '<span class="item-name"><span class="badge" style="--tone:'+tone+'">'+
     icon('chip')+'</span><span class="ellipsis" title="'+escapeText(name)+'">'+escapeText(name)+'</span></span>';
 }
-const settings={autoPrices:true,historical:true,theme:'light',start:'monitor',smooth:true,compact:false,reduce:false,shortcuts:false};
+const settings={currency:'USD',autoPrices:true,historical:true,theme:'light',start:'monitor',smooth:true,compact:false,reduce:false,shortcuts:false};
 const prefersDark=matchMedia('(prefers-color-scheme: dark)');
 const narrow=matchMedia('(max-width: 999px)');
 let regularPeriod='24h', pollTimer, cadence=0;
@@ -103,10 +103,28 @@ function quote(row){
   priceMemo.set(row,result);
   return result;
 }
-function monetary(value){
-  if(value>0&&value<.000001)return '<$0.000001';
-  const digits=value>0&&value<.01?6:value<1?4:2;
-  return '$'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:digits});
+const symbols={USD:'$',CNY:'CN¥',JPY:'JP¥',EUR:'€',GBP:'£',HKD:'HK$',KRW:'₩'};
+function displayCode(){
+  return Object.hasOwn(prices?.fx?.rates||{},settings.currency)?settings.currency:'USD';
+}
+function monetary(usd,unit=false){
+  const code=displayCode(),value=usd*(prices?.fx?.rates?.[code]??1);
+  const sign=symbols[code]||code+' ';
+  if(value>0&&value<.000001)return '<'+sign+'0.000001';
+  const digits=unit||value>0&&value<.01?6:value<1?4:2;
+  return sign+value.toLocaleString('en-US',{minimumFractionDigits:unit?0:2,maximumFractionDigits:digits});
+}
+function currencyInfo(){
+  const fx=prices?.fx,code=displayCode();
+  const select=$('currency');
+  const names=new Intl.DisplayNames(['zh-CN'],{type:'currency'});
+  const priority=['USD','CNY','JPY','EUR','GBP','HKD','KRW'];
+  const keys=Object.keys(fx?.rates||{USD:1});
+  const order=[...priority.filter(k=>keys.includes(k)),...keys.filter(k=>!priority.includes(k)).sort()];
+  select.replaceChildren(...order.map(k=>new Option(names.of(k)+' · '+k,k)));
+  select.value=code;
+  select.disabled=false;
+  $('fxInfo').textContent=code==='USD'?'使用 API 原始美元价格':('1 USD ≈ '+fx.rates[code].toLocaleString('en-US',{maximumFractionDigits:6})+' '+code+' · '+fx.day);
 }
 function cost(v){
   if(v.total&&v.missing===v.total)return '未计价';
@@ -116,18 +134,19 @@ function coverage(v){
   return v.missing?'已计价 '+pct(v.total-v.missing,v.total):'全部已计价';
 }
 function explanation(v){
-  return ['API 等值估算 · '+(settings.historical?'历史价格':'当前价格'),coverage(v),
+  return ['API 等值估算 · '+displayCode()+' · '+(settings.historical?'历史价格':'当前价格'),coverage(v),
     v.early?'早期记录按首份快照估算':'',v.stale?'含已下架模型的最近价格':'',
     v.fallback?'缺少缓存价时按输入价估算':'',v.missing?fmt(v.missing)+' tokens 未计价':''].filter(Boolean).join(' · ');
 }
 function costLabel(id,v,prefix='API 估算 '){
   const el=$(id);
   el.textContent=prefix+cost(v);
-  el.title=explanation(v);
+  el.title=cost(v)+' · '+explanation(v);
 }
 function priceInfo(){
   if(!prices)return;
   const stamp=t=>isoDay(t)+' '+timeText(t);
+  currencyInfo();
   $('priceSource').textContent=prices.source+' · '+Object.keys(prices.models).length+' 个模型';
   $('priceStatus').textContent='价格快照 '+stamp(prices.at)+
     (prices.checked?'\n上次检查 '+stamp(prices.checked):'')+(prices.warning?'\n'+prices.warning:'');
@@ -151,6 +170,10 @@ async function loadPrices(mode){
   }
 }
 $('autoPrices').onchange=e=>{settings.autoPrices=e.target.checked;save();loadPrices('auto')};
+$('currency').onchange=e=>{
+  settings.currency=e.target.value;
+  currencyInfo();save();render();
+};
 $('priceMode').onchange=e=>{settings.historical=e.target.value==='history';priceMemo=new WeakMap();save();render()};
 $('priceCheck').onclick=()=>loadPrices('manual');
 $('overviewCost').onclick=$('liveCost').onclick=()=>{
@@ -992,8 +1015,8 @@ function activity(){
 function unitPrices(id){
   const rates=modelRates(id)?.at(-1)?.[1];
   if(!rates)return '<p>没有匹配的 OpenAI 公开价格，这个模型的用量未计入估算。</p>';
-  const label=i=>[rates[i],rates[i+1],rates[i+2]].map(n=>n===null?'—':'$'+n).join(' / ');
-  return '<div class="detail-block">'+pair('最新单价 · 每百万 Token','USD')+
+  const label=i=>[rates[i],rates[i+1],rates[i+2]].map(n=>n===null?'—':escapeText(monetary(n,true))).join(' / ');
+  return '<div class="detail-block">'+pair('最新单价 · 每百万 Token',displayCode())+
     '<p>输入 / 缓存输入 / 输出</p>'+pair(rates.length===6?'标准上下文':'标准',label(0))+
     (rates.length===6?pair('长上下文',label(3)):'')+'</div>';
 }
@@ -1011,7 +1034,7 @@ function breakdown(kind,id,parent){
   const share=parent?(isProject?'该模型':'该项目'):'全部';
   return crumb+'<h2>'+escapeText(label(kind,id))+'</h2>'+(path?'<p>'+escapeText(path)+'</p>':'')+
     '<div class="big-number">'+fmt(v.total)+'</div><p>'+periodLabel()+' · 占'+share+'用量 '+pct(v.total,base)+'</p>'+
-    '<div class="detail-block">'+pair('API 等值估算',cost(v))+'<p>'+explanation(v)+'</p>'+
+    '<div class="detail-block">'+pair('API 等值估算',escapeText(cost(v)))+'<p>'+explanation(v)+'</p>'+
     pair('缓存输入',fmt(v.cached))+pair('未缓存输入',fmt(v.fresh))+pair('输出',fmt(v.output))+
     pair('其中推理输出',fmt(v.reason))+pair('输入缓存命中率',pct(v.cached,v.cached+v.fresh))+pair('用量记录',fmt(v.calls)+' 条')+'</div>'+
     (isProject?'':unitPrices(id))+
@@ -1111,7 +1134,7 @@ function drawMonitor(){
     const models=escapeText([...t.models].join('、'));
     return '<button class="task"'+linkTo('projects',t.id)+'><span class="ellipsis" title="'+escapeText(t.name)+'">'+escapeText(t.name)+'</span>'+
       '<span class="ellipsis" title="'+models+'">'+models+'</span><span>'+fmt(t.input)+'</span><span>'+fmt(t.output)+'</span>'+
-      '<strong>'+fmt(t.total)+'<small class="taskCost">'+escapeText(cost(t))+'</small></strong><span>'+timeText(t.last,'sec')+'</span></button>';
+      '<strong>'+fmt(t.total)+'<small class="taskCost" title="'+escapeText(cost(t))+'">'+escapeText(cost(t))+'</small></strong><span>'+timeText(t.last,'sec')+'</span></button>';
   }).join('')||(data.events.length?'<div class="idle">这段时间没有新增用量，正在等待 Codex 写入记录。</div>':emptyState());
   // Keep row elements stable during updates so pointerdown/up hit the same task.
   const box=$('tasks');

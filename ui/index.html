@@ -203,14 +203,16 @@
     <label class="preference">启用快捷键<input id="shortcuts" type="checkbox" aria-controls="shortcutList"></label>
     <div class="keys" id="shortcutList" hidden>切换页面 <kbd>Ctrl + 1–5</kbd>切换侧栏 <kbd>Ctrl + B</kbd>搜索列表 <kbd>Ctrl + F</kbd>置顶小窗 <kbd>Ctrl + M</kbd>立即刷新 <kbd>Ctrl + R</kbd>设置 <kbd>Ctrl + ,</kbd>查看图表数据 <kbd>← / →</kbd></div>
     <h3 id="pricingHeading">API 价格</h3>
-    <label class="preference">自动更新价格<input id="autoPrices" type="checkbox"></label>
+    <label class="preference">自动更新价格与汇率<input id="autoPrices" type="checkbox"></label>
+    <div class="preference"><label for="currency">显示货币</label><select id="currency" disabled><option value="USD">美元 · USD</option></select></div>
+    <p id="fxInfo" aria-live="polite"></p>
     <div class="preference"><label for="priceMode">计算方式</label><select id="priceMode"><option value="history">历史价格</option><option value="current">当前价格</option></select></div>
     <div class="preference"><span id="priceSource"></span><button id="priceCheck">检查更新</button></div>
     <p id="priceStatus" role="status"></p>
-    <p>按 OpenAI 标准文本费率估算，未计工具费、缓存写入及服务档位差价。历史价格按发现变更时间切换，更早记录用首份快照估算。所有费用以美元（USD）显示。</p>
-    <p>开启后每 24 小时访问 OpenAI 官网，官网异常时尝试 GitHub 备份。仅下载公开数据。</p>
+    <p>按 OpenAI 标准文本费率估算，未计工具费、缓存写入及服务档位差价。历史价格按发现变更时间切换，更早记录用首份快照估算。历史与当前金额都用最近保存的欧洲央行参考汇率换算。</p>
+    <p>开启后每 24 小时访问 OpenAI 和欧洲央行，价格读取异常时尝试 GitHub 备份。仅下载公开数据。</p>
     <h3>关于</h3>
-    <div class="preference"><span>TokenGlass 1.3.0</span><button id="repository">GitHub ↗</button></div>
+    <div class="preference"><span>TokenGlass 1.4.0</span><button id="repository">GitHub ↗</button></div>
   </dialog>
   <div id="tooltip" hidden></div>
   <div id="toast" role="status" hidden></div>

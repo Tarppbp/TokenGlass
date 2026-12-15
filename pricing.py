@@ -4,9 +4,12 @@ import math
 import re
 import threading
 import time
+import xml.etree.ElementTree as ET
+from datetime import date, datetime, timezone
 import urllib.request
 from pathlib import Path
 
+FX_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 OFFICIAL = "https://developers.openai.com/api/docs/pricing.md"
 BACKUP = "https://raw.githubusercontent.com/Tarppbp/TokenGlass/main/prices.json"
 SEED = Path(__file__).with_name("prices.json")
@@ -14,7 +17,7 @@ MODEL = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
 
 
 def download(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "TokenGlass/1.3"})
+    request = urllib.request.Request(url, headers={"User-Agent": "TokenGlass/1.4"})
     with urllib.request.urlopen(request, timeout=9) as response:
         raw = response.read(1_000_001)
         if len(raw) > 1_000_000:
@@ -24,6 +27,38 @@ def download(url):
 
 def number(value):
     return type(value) in (int, float) and math.isfinite(value) and 0 < value <= 100000
+
+
+def valid_fx(fx):
+    try:
+        rates = fx["rates"]
+        return (date.fromisoformat(fx["day"]) <= datetime.now(timezone.utc).date()
+                and {"USD", "EUR", "CNY", "JPY"} <= rates.keys()
+                and rates["USD"] == 1
+                and all(re.fullmatch("[A-Z]{3}", k) and number(v) for k, v in rates.items()))
+    except (KeyError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def parse_fx(raw):
+    """Normalize the ECB's units per EUR to units per USD."""
+    if b"<!DOCTYPE" in raw.upper():
+        raise ValueError("unsupported XML")
+    node = ET.fromstring(raw).find(".//*[@time]")
+    if node is None:
+        raise ValueError("missing reference date")
+    rates = {"EUR": 1}
+    for item in node:
+        code, rate = item.attrib["currency"], float(item.attrib["rate"])
+        if code in rates or not number(rate):
+            raise ValueError("invalid quote")
+        rates[code] = rate
+    if "USD" not in rates:
+        raise ValueError("missing USD")
+    fx = dict(day=node.attrib["time"], rates={k: v/rates["USD"] for k, v in rates.items()})
+    if not valid_fx(fx):
+        raise ValueError("invalid exchange rates")
+    return fx
 
 
 def valid(row):
@@ -105,10 +140,16 @@ class PriceBook:
         self.path = directory / "prices.json"
         self.lock = threading.Lock()
         self.state = validate(json.loads(SEED.read_bytes()), bundled=True)
+        bundled = self.state["fx"]
         try:
             self.state = validate(json.loads(self.path.read_bytes()))
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             pass
+
+        cached = self.state.get("fx")
+        if not valid_fx(cached) or cached["day"] < bundled["day"]:
+            self.state["fx"] = bundled
+            self.state["checked"] = 0
 
     def refresh(self, force=False):
         with self.lock:
@@ -143,6 +184,14 @@ class PriceBook:
                     if not history or history[-1][1] != values:
                         models[key] = [item for item in history if item[0] < stamp] + [[stamp, values]]
                 data.update(at=stamp, source=source, models=models, missing=sorted(models.keys()-rates.keys()))
+            try:
+                fx = parse_fx(download(FX_URL))
+                previous_fx = old["fx"]
+                if fx["day"] < previous_fx["day"] or not previous_fx["rates"].keys() <= fx["rates"].keys():
+                    raise ValueError("incomplete or outdated exchange rates")
+                data["fx"] = fx
+            except Exception:
+                warnings.append("汇率未更新，沿用上次参考值")
             data["warning"] = " · ".join(warnings)
             validate(data, bundled=old["at"] > now)
             try:

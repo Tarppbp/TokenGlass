@@ -418,7 +418,7 @@ button.costLink:hover,#priceCheck{color:var(--accent)}
 #priceStatus{white-space:pre-line;line-height:1.7}
 #priceCheck{padding:6px;border-radius:8px}
 #priceCheck:hover{background:var(--hover)}
-#preferences{scrollbar-width:thin}
+#preferences{scrollbar-width:thin;padding-top:0}
 #preferences h3{scroll-margin:12px}
 .table-row{grid-template-columns:minmax(128px,1.75fr) repeat(4,minmax(0,1fr)) minmax(96px,1.15fr) 76px;gap:7px}
 .table-row .amount{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -441,6 +441,14 @@ button.costLink:hover,#priceCheck{color:var(--accent)}
   .costLink{margin-top:0}
 }
 
-#preferences>.card-heading{position:sticky;top:-24px;z-index:2;background:var(--menu);margin:-24px -24px 0;padding:16px 24px 10px}
+#preferences>.card-heading{position:sticky;top:0;z-index:2;background:var(--canvas);height:60px;margin:0 -24px;padding:14px 24px 10px;border-bottom:1px solid var(--line)}
 #preferences h3{scroll-margin:64px}
 #columns [data-sort=share]{font-size:12px}
+
+#fxInfo{margin:0 0 10px;font-variant-numeric:tabular-nums}
+#currency{max-width:62%}
+#preferences .card-heading{flex-shrink:0}
+#detail .detail-block .pair b{overflow-wrap:anywhere;text-align:right}
+#liveCost,#minuteCost,#overviewCost{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+#tinyCost{flex:1;text-align:right}
+#tasks .task strong{min-width:0}

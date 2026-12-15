@@ -154,6 +154,8 @@ class Bridge:
             prefs[field] = bool(options.get(field))
         prefs["autoPrices"] = options.get("autoPrices", True) is True
         prefs["historical"] = options.get("historical", True) is True
+        code = options.get("currency")
+        prefs["currency"] = code if isinstance(code, str) and code in self._prices.state["fx"]["rates"] else "USD"
         with self._pref_lock:
             temp = self._settings.with_suffix(".tmp")
             temp.write_text(json.dumps(prefs), "utf-8")

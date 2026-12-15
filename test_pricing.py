@@ -30,12 +30,12 @@ class PriceTests(unittest.TestCase):
             self.assertEqual(result["models"]["example-new"], [[self.now, rates["example-new"]]])
             self.clock.return_value += 86399
             self.book.refresh()
-            fetch.assert_called_once_with(pricing.OFFICIAL)
+            self.assertEqual([c.args[0] for c in fetch.call_args_list], [pricing.OFFICIAL, pricing.FX_URL])
             self.clock.return_value += 1
             self.book.refresh()
-            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(fetch.call_count, 4)
             self.book.refresh(force=True)
-            self.assertEqual(fetch.call_count, 3)
+            self.assertEqual(fetch.call_count, 6)
             self.assertEqual(len(pricing.PriceBook(self.book.path.parent).state["models"][name]), 2)
 
     def test_offline_and_malformed(self):
@@ -53,6 +53,33 @@ class PriceTests(unittest.TestCase):
             self.assertEqual(self.book.refresh()["source"], "GitHub")
         with patch("pricing.download", side_effect=[b"invalid", pricing.SEED.read_bytes()]):
             self.assertEqual(self.book.refresh(force=True)["at"], self.now)
+
+    def test_fx_cross_rates(self):
+        xml = b"""<Cube><Cube time="2025-01-02">
+            <Cube currency="USD" rate="2"/><Cube currency="JPY" rate="300"/>
+            <Cube currency="CNY" rate="14"/></Cube></Cube>"""
+        rates = pricing.parse_fx(xml)["rates"]
+        self.assertEqual(rates, {"USD": 1, "CNY": 7, "JPY": 150, "EUR": .5})
+        for invalid in [b"nan", b"0", b"-2"]:
+            with self.assertRaises(ValueError):
+                pricing.parse_fx(xml.replace(b"300", invalid))
+
+    def test_migration_and_independent_fx(self):
+        old = dict(self.initial)
+        del old["fx"]
+        self.book.path.write_text(json.dumps(old), "utf8")
+        book = pricing.PriceBook(self.book.path.parent)
+        self.assertEqual(book.state["models"], old["models"])
+        current = book.state["fx"]
+        with patch("pricing.download", side_effect=OSError()):
+            self.assertEqual(book.refresh()["fx"], current)
+        newer = dict(current, rates=dict(current["rates"], JPY=123))
+        with patch("pricing.download", return_value=b"bad"), patch("pricing.parse_fx", return_value=newer):
+            result = book.refresh(force=True)
+            self.assertEqual(result["fx"], newer)
+            self.assertEqual(result["models"], old["models"])
+        with patch("pricing.download", return_value=b"bad"), patch("pricing.parse_fx", return_value=dict(newer, day="2020-01-01")):
+            self.assertEqual(book.refresh(force=True)["fx"], newer)
 
     def test_standard_columns(self):
         rows = ["### Standard pricing data", "| Model | Short context input | Short context output | Short context cached input | Long context input | Long context output | Long context cached input |"]
